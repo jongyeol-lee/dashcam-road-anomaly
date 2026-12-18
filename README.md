@@ -1,47 +1,46 @@
 # 블랙박스 기반 AI 도로환경 이상 탐지
 
-자동차 블랙박스 영상에서 도로 노면과 도로변 시설물의 이상 징후를 찾아 긴 영상을 검토하는 시간을 줄이는 프로젝트입니다. 초기에는 업로드가 끝난 MP4를 분석하는 비실시간 방식을 적용합니다. 사용자에게 의심 장면과 원본 영상 기준 타임스탬프를 제시해 실제 파손이나 위험 여부를 직접 확인할 수 있게 합니다.
+블랙박스 MP4에서 균열과 포트홀로 의심되는 구간을 찾아 **대표 장면을 누르면 원본 영상의 해당 시점으로 이동**할 수 있는 개인 프로젝트입니다. 운전자가 도로 파손을 발견한 순간에 직접 사진을 찍기 어렵다는 점에서 출발했습니다.
 
-## 주요 사용자 흐름
+[입력 해상도 비교](docs/experiments/part5_dashcam_resolution_evaluation.md) · [실제 영상 검증](docs/experiments/part6_final_service_validation.md) · [API 명세](docs/api_contract.md) · [백엔드 실행](#fastapi-로컬-백엔드) · [React 실행](frontend/README.md)
 
-MP4 입력 → 프레임 추출 → YOLO 추론 → 클래스별 시간 기준 통합 → 의심 장면 및 타임스탬프 추출 → 사용자 검토 저장
+## 영상 한 편을 어떻게 검토하나요?
 
-## 기술 스택과 개발환경
+1. React 화면에서 MP4를 올리면 FastAPI가 작업을 등록하고 분석 상태를 반환합니다.
+2. 워커가 OpenCV로 0.5초마다 프레임을 추출하고 YOLO11n으로 노면 파손 후보를 찾습니다.
+3. 같은 유형의 탐지가 1.5초 이내 간격으로 이어지면 웹에서는 최대 5초씩 묶습니다. 각 구간의 대표 이미지와 원본 시각을 저장합니다.
+4. 검토자는 원본 전후 장면을 재생하고 판정을 저장합니다. 이력에서 다시 열거나 CSV·Excel로 내려받고, 브라우저에서 PDF로 인쇄할 수 있습니다.
 
-| 구분 | 기술 스택 계획 |
-| --- | --- |
-| 데이터 검증과 변환 | Python, NumPy, 필요 시 pandas |
-| 모델 학습과 추론 | PyTorch, torchvision, Ultralytics YOLO |
-| 영상 처리 | OpenCV |
-| 최소 웹 서비스 | FastAPI, React |
+**실제 후방 영상 1편을 올렸을 때** 36초 분량의 영상에서 72장을 분석했고, 21개 프레임에 걸친 탐지 박스 49개를 대표 장면 13개로 묶었습니다. 13은 사람이 확인할 구간 수입니다. 같은 파손이 여러 구간에 걸치거나 서로 다른 파손이 한 구간에 묶일 수 있습니다.
 
-초기 개발은 Windows와 NVIDIA GeForce RTX 3060 Ti 8 GB에서 진행할 계획입니다. 프로젝트 전용 `.venv`를 사용하고 Windows용 Python, PyTorch·torchvision, CUDA 빌드와 NVIDIA 드라이버의 조합을 확인한 뒤 의존성을 설치합니다. 설치 목표와 실제 버전, CUDA 연산 및 MP4 프레임 추출 검증 절차는 [개발환경 버전 관리 문서](docs/ENVIRONMENT.md)에 기록합니다.
+[분석 실행 코드](scripts/analyze_video.py) · [FastAPI 라우트](src/road_anomaly/api/main.py) · [결과 화면](frontend/src/pages/ResultsPage.tsx) · [검토 저장 검증](docs/experiments/part6_review_persistence.md)
 
-## 데이터셋 후보
+## 놓친 균열을 다시 찾기 위해 비교한 조건
 
-| 후보 | 검토 대상 |
-| --- | --- |
-| [AI-Hub 「지자체 도로부속시설물 파손 데이터」](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=71306) | 도로부속시설물의 정상·파손 라벨과 폴리곤 주석 |
-| [RDD2022](https://rmets.onlinelibrary.wiley.com/doi/10.1002/gdj3.260) | 균열, 포트홀 등 도로 노면 파손 이미지와 라벨 |
+체코·일본 혼합 모델은 국가별 검증 데이터에서 지표가 개선됐지만, 실제 주행 영상에서는 [포트홀로 새로 탐지한 5건 모두 운전대에 박스가 그려졌습니다](docs/experiments/part5_multicountry_model_training.md). 그래서 설정을 고를 때 놓친 균열과 배경 오탐을 함께 확인했습니다. RDD2022 체코·일본 데이터를 섞어 학습한 YOLO11n에 **같은 프레임 11장**을 입력하고 해상도를 바꿨습니다. 이 중 그물망 균열(D20) 정답은 5개입니다.
 
-데이터를 확보한 뒤 이용 조건, 라벨 품질, 클래스 분포와 실제 블랙박스 영상에서의 식별 가능성을 확인하고 초기 탐지 대상 1~2종을 선정합니다. 같은 영상이나 주행 구간의 프레임은 학습·검증·테스트 중 한 분할에만 포함합니다.
+| 입력 크기 | D20 정탐 | 배경 오탐 | 추가 검토가 필요한 예측 |
+| --- | ---: | ---: | ---: |
+| 640 × 640 | 2/5 | 4 | 28 |
+| 960 × 960 | 5/5 | 5 | 33 |
+| 1280 × 1280 | 5/5 | 4 | 26 |
 
-## 단계별 개발 계획
+신뢰도 임계값 0.05, 전체 프레임, 배치 1, RTX 3060 Ti 8 GB에서 비교했습니다. 정답과 같은 클래스이며 IoU가 0.5 이상이면 일대일로 매칭했습니다. 1280은 960과 같은 5개를 찾으면서 배경 오탐과 추가 검토 건수가 더 적어 웹 MVP에 적용했습니다.
 
-1. 데이터셋을 확보하고 이용 조건, 라벨 품질과 중복을 검증합니다.
-2. YOLO Baseline을 학습하고 분리한 검증·테스트 데이터로 평가합니다.
-3. 실제 블랙박스 영상의 오탐·미탐과 추론 시간을 분석해 모델을 개선합니다.
-4. OpenCV로 MP4를 읽고 프레임과 원본 영상 기준 시간을 추출하는 파이프라인을 구현합니다.
-5. 같은 클래스의 시간상 가까운 탐지를 통합해 사용자에게 보여 줄 의심 장면과 타임스탬프를 생성합니다.
-6. FastAPI와 React로 업로드, 분석 상태 조회, 의심 장면 확인을 제공하는 MVP를 구현합니다.
+이 표본은 설정을 고를 때 반복해서 사용했고 연속 프레임도 포함합니다. 포트홀(D40)은 확정 정답이 없어 재현율을 계산할 수 없었습니다. 별도 주행 영상 3편을 평가 후보로 선정했으며 독립 평가 결과는 아직 없습니다.
 
-## 현재 구현 상태
+[모델 학습](docs/experiments/part5_multicountry_model_training.md) · [비교 조건과 개별 판정](docs/experiments/part5_dashcam_resolution_evaluation.md) · [독립 평가 후보 선정](docs/experiments/part7_1_independent_evaluation.md)
 
-상태·결과 주소를 새 탭에 붙여 넣으면 서버에 저장된 원본 파일명을 확인할 수 있습니다. Part 6.5에서는 실제 후방 MP4의 CUDA 분석부터 검토 저장과 CSV·Excel·PDF 출력까지 검증했습니다. [최종 웹 서비스 검증 및 Part 7 인수인계](docs/experiments/part6_final_service_validation.md)
+## 실행 전 확인 사항
 
-Part 7.1에서는 공개 원본 영상 8편을 검증하고 원주, 애너폴리스, 웨스트버지니아 US 33의 전방 주행 영상 3편을 독립 평가 후보로 선정했습니다. 정답 라벨 검증과 기준 모델 평가는 제출 이후 진행합니다. [독립 평가 후보와 검증 결과](docs/experiments/part7_1_independent_evaluation.md)
+- **로컬 단일 사용자용**입니다. 업로드가 끝난 영상을 분석하며, 인증과 자동 파일 삭제 기능은 없습니다. 원본 영상과 파생 파일은 로컬에 남습니다.
+- Windows x64 환경에서 CUDA 추론과 웹 연동을 검증했습니다. [개발환경과 설치 버전](docs/ENVIRONMENT.md)을 먼저 확인하세요.
+- 원본 영상과 학습 가중치는 저장소에 포함하지 않습니다. 실제 분석에는 아래 [백엔드 실행 절차](#fastapi-로컬-백엔드)에 명시한 가중치가 필요합니다. 업로드 화면의 예시는 API 없이 볼 수 있습니다.
+- [전·후방 영상 분석](docs/experiments/part5_mvp_video_pipeline.md)과 [웹 통합 검증](docs/experiments/part6_service_integration_validation.md)은 별도 실험입니다. 최종 로컬 검증에서는 후방 영상으로 분석, 검토 저장, 이력 재접속과 [리포트 출력](docs/experiments/part6_report_export.md)을 확인했습니다.
 
-Windows x64의 프로젝트 가상환경에서 CUDA와 torchvision NMS를 검증하고, RDD2022 Czech 데이터 변환과 YOLO11n Baseline 학습·Validation 평가를 완료했습니다. MP4 분석 CLI와 Python 함수는 Czech Baseline과 Czech + Japan 혼합 모델을 지원합니다. 혼합 모델의 MVP 프로필로 실제 전·후방 영상 두 편에서 0.5초마다 추출한 141장 모두를 추론하고 대표 장면 22개를 원본 프레임과 대조했습니다. 웹에서는 React로 MP4를 업로드하고 FastAPI 분석 상태, 원본 영상, 대표 장면을 확인할 수 있습니다. Part 6.3-2B-2부터 장면을 검토하면 서버에 저장되며 같은 작업에 다시 접속할 때 복원됩니다. [실제 MP4 검증](docs/experiments/part5_mvp_video_pipeline.md) · [웹 통합 검증](docs/experiments/part6_service_integration_validation.md) · [검토 저장 검증](docs/experiments/part6_review_persistence.md)
+[초기 데이터 후보와 개발 계획 보기](https://github.com/jongyeol-lee/dashcam-road-anomaly/blob/1704651b4104f13c97a99c7b67a4cef2d0f55f86/README.md)
+
+## 저장소 구조
 
 | 경로 | 용도 |
 | --- | --- |
